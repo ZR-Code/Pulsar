@@ -5,7 +5,7 @@ Status: proposed, waiting for approval. No product code exists.
 ## 1. Summary
 
 - **Goal:** `pulsar-check` tells a coding agent, within seconds, whether its change works, without false confidence.
-- **The original selection design does not work well enough.** A cautious, file-level `ast` import graph selects a median of 100% of tests in 8 of 12 real projects.
+- **The original selection design does not work well enough.** A cautious, file-level `ast` import graph selects a median of 99% to 100% of tests in 8 of 12 real projects.
 - **Proposed change:** record what each test actually uses during a normal run, and select from that record. Use the import graph for what recording cannot see, and as a safety net.
 - **Existing tools cover much of this.** The unfilled gap is honesty about what was not checked, not selection.
 - **The idea is unproven.** Section 7 has a cheap test that could end the project before M2.
