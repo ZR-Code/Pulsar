@@ -1,6 +1,6 @@
 # Pulsar plan (M0)
 
-Status: M1 not approved. M0.5 (section 12) comes first. No product code exists.
+Status: M0.5 is finished and its result is **STOP** (section 13). M1 is not approved. No product code exists.
 
 ## 1. Summary
 
@@ -10,7 +10,7 @@ Status: M1 not approved. M0.5 (section 12) comes first. No product code exists.
 - **This only helps some projects.** Under rules safe enough for our main rule, the median edit selects about 2% of tests in networkx, but the full suite in werkzeug and httpx.
 - **5x on every ordinary project looks unlikely.** 5x on large projects made of loosely connected parts looks possible.
 - **Existing tools cover much of this.** The unfilled gap is honesty about what was not checked, not selection.
-- **Recommendation:** build M1 only, as an experiment with a hard stop (section 7).
+- **Recommendation after M0.5:** do not build M1. The original M0 recommendation, M1 as an experiment with a hard stop, is replaced by section 13.
 
 ## 2. What exists today
 
@@ -354,7 +354,7 @@ If something breaks, it is recorded and the other projects continue.
 | poetry | 3,413 | 90 s | 91 s | 92 s | 92 s | 1.0x | 95% |
 | sqlfluff | 25,423 | 557 s | 585 s | 588 s | 588 s | 0.9x | 100% |
 
-- No edit had to be marked "not judgeable": every edit with a missing function already needed the full suite for another reason. Results with and without such edits are therefore the same.
+- No edit's outcome depended on a function or file missing at the pinned commit, so none was marked "not judgeable". Results with and without such edits are the same.
 - Recording cost 0% to 7% of the full run.
 
 **Does this depend on how strictly the table is read?** No.
@@ -373,3 +373,112 @@ Even the last, unsafe reading leaves the median edit at a full run on every proj
 ### Stage 2: is GO still possible?
 
 **No.** All 6 projects have a simulated median of about 1x, far under the 4x line. GO needs 3 projects at 5x. The remaining D timing runs are skipped.
+
+### Stage 3: seeded bugs and time to first failure
+
+10 accepted bugs per project, 60 in total. Times are medians in seconds. `*` means simulated.
+
+| Project | A* | B | C, testmon | D* | E, test run only | E, with working out the order | F, with working out the order |
+|---|---|---|---|---|---|---|---|
+| celery | 132 | 16.8 | 2.7 | 134 | 8.5 | 10.6 | 15.0 |
+| dask | 163 | 38.7 | 4.8 | 167 | 9.5 | 13.7 | 21.2 |
+| sphinx | 52 | 12.2 | 2.9 | 54 | 3.9 | 5.8 | 8.3 |
+| xarray | 64 | 19.2 | 6.4 | 68 | 9.2 | 13.1 | 19.5 |
+| poetry | 12 | 10.6 | 3.2 | 13 | 4.1 | 5.0 | 8.4 |
+| sqlfluff | 35 | 19.1 | 6.2 | 38 | 7.9 | 11.0 | 17.4 |
+
+- C is measured for 45 of the 60 bugs. The other 15 selected too many tests (13) or passed a 400 s limit (2), and are simulated. A bug that testmon never shows counts as infinitely slow in C's median.
+- A's simulated time was checked with one real run per project: within 11% on all six.
+- F is slower than E everywhere, because starting 8 workers costs more than it saves.
+
+**The RETHINK test.** It needs both conditions on 4 projects.
+
+| Project | E as a share of A (under 10%) | E / B, test run only | E / B, with working out the order (at most 0.50) | Passes |
+|---|---|---|---|---|
+| celery | 4.6% | 0.51 | 0.63 | no |
+| dask | 1.6% | 0.25 | 0.35 | **yes** |
+| sphinx | 6.3% | 0.32 | 0.48 | **yes** |
+| xarray | 5.1% | 0.48 | 0.68 | no |
+| poetry | 5.6% | 0.39 | 0.48 | **yes** |
+| sqlfluff | 2.0% | 0.41 | 0.58 | no |
+
+The first column includes working out the order.
+
+### Decision: STOP
+
+- **GO fails:** D is about 1x on all 6 projects.
+- **RETHINK fails, 3 of the 4 projects needed,** when E includes the time to work out its order.
+- **This depends on one reading.** Section 12 says E's time is measured, but not whether working out the order counts. Without it, 5 projects pass and the result would be RETHINK. We count it because a user always waits for it.
+- **It is close.** Resampling the 10 bugs per project gives 4 or more passes in about 22% of draws with the order counted, and 93% without. A faster ordering step (sqlfluff: about 1.6 s instead of 3.1 s) could tip it. We have not shown that this is possible.
+- **What makes STOP the better call anyway:** testmon already shows the first failure sooner than E on all 6 projects, when it shows one. It also already has an option that reorders without skipping anything (`--testmon-noselect`). We did not measure that option.
+
+### testmon on real edits
+
+Undoing recent commits at the pinned commit (backward, simulated), plus 5 real forward edits per project.
+
+| Project | A | B | First run | Edits that could be undone | Median* | Slowest tenth* | Speed against A* | Real sample, median (max) |
+|---|---|---|---|---|---|---|---|---|
+| celery | 232 s | 60 s | 272 s | 44 of 60 | 24 s | 131 s | 9.7x | 22 s (108 s) |
+| dask | 838 s | 261 s | 1,214 s | 23 of 60 | 65 s | 770 s | 13x | 51 s (1,123 s) |
+| sphinx | 92 s | 26 s | 151 s | 9 of 60 | 50 s | 115 s | 1.8x | 55 s (126 s) |
+| xarray | 255 s | 83 s | 436 s | 18 of 60 | 27 s | 345 s | 9.4x | 40 s (435 s) |
+| poetry | 90 s | 27 s | 107 s | 35 of 60 | 37 s | 93 s | 2.5x | 38 s (110 s) |
+| sqlfluff | 557 s | 113 s | 1,292 s | 46 of 60 | 3 s | 526 s | over 100x | 169 s (416 s) |
+
+- testmon is fast at the median, but in the real sample its slowest edit took longer than the full suite on 4 of 6 projects.
+- Real times were 0.5 to 1.8 times the simulated ones. sqlfluff's sample happened to contain large edits, so its speed is very uncertain.
+- poetry's own settings use `-m`, which makes testmon switch its selection off and run everything. Our poetry figures use `--testmon-forceselect`.
+
+### Missed failures
+
+**D:** none on 60 bugs. This proves little, because D ran the full suite for 59 of them.
+
+**testmon:** failures missed on 15 of 60 bugs. On 5 of them it showed no new failure at all.
+
+| Project | Changed file | Missed | Likely cause |
+|---|---|---|---|
+| sphinx | `tests/roots/test-domain-py/abbr.rst` | **2 of 2** | data file |
+| poetry | `tests/installation/fixtures/extras-with-dependencies.test` | **64 of 64** | data file |
+| sqlfluff | `test/fixtures/dialects/snowflake/create_clone.yml` | **1 of 1** | data file |
+| sqlfluff | `dialects/dialect_bigquery.py`, module level | **39 of 39** | module imported once, on first use |
+| sqlfluff | `dialects/dialect_exasol.py`, module level | **12 of 12** | module imported once, on first use |
+| sqlfluff | `dialects/dialect_starrocks.py`, module level | 35 of 36 | module imported once, on first use |
+| xarray | `core/formatting_html.py`, cached function | 24 of 25 | cached result |
+| sphinx | `environment/__init__.py`, cached value | 88 of 292 | shared build |
+| sphinx | `util/i18n.py` | 45 of 59 | shared build |
+| xarray | `computation/rolling.py`, module level | 127 of 4,293 | not investigated |
+| xarray | `backends/netCDF4_.py` | 40 of 784 | not investigated |
+| dask | `array/overlap.py` | 14 of 51 | not investigated |
+| dask | `dataframe/dask_expr/_expr.py`, cached value | 1 of 1,915 | not investigated |
+| poetry | `utils/env/base_env.py`, import time | 14 of 1,890 | not investigated |
+| celery | `result.py` | 5 of 128 | not investigated |
+
+- Causes are read from the code and the bug type, not proven one by one.
+- On the sphinx data file, testmon exited 0 with no tests run. On the other four silent bugs it exited 1, but only because of tests that already failed before the bug.
+
+### Reasons to doubt these numbers
+
+1. **The decision rests on one reading of the rule,** described above.
+2. **10 small bugs per project.** They are one-line changes made by a script. Real mistakes are usually larger.
+3. **E can invent failures.** Running sphinx in E's order with no bug at all gave 15 failures. In 2 of 10 sphinx bugs and 1 celery bug, E's first failure was not caused by the bug. All three were slower than their project's median, so the medians are not flattered. We checked an order with no bug for only three orders, in sphinx and celery.
+4. **The ordering step is an unoptimised prototype.** Its time was measured separately, on 4 bugs for each large project and 10 for poetry and sphinx.
+5. **testmon's simulated edits are a biased sample.** Only commits that could be undone cleanly count: 9 of 60 in sphinx.
+6. **One machine.** B is noisy: the same three dask bugs gave 29, 52 and 26 s, then 45, 98 and 20 s.
+7. **Only 60 bugs found by the full suite count.** 61 others were replaced: 50 not detected by any test, 10 broke collection and 1 hung.
+
+### What went wrong during the measurement
+
+- The Mac ran on battery for part of one night. Those timings were discarded and redone on mains power.
+- Our script blocked Ctrl-C signals at first, which made one dask test fail wrongly. Three "bugs" were rejected because of it, and three accepted ones were run again.
+- celery fails randomly with 8 workers. From the start of stage 3, every bug's failures (up to 100) were rerun on their own, and only repeating ones counted. This extends the flaky-test rule in section 12.
+- The first timings of the ordering step were taken on a busy machine and replaced.
+
+## 14. Draft: what we could offer pytest-testmon
+
+**Not posted.** testmon's issue tracker has not been checked for these yet. That comes first.
+
+1. **Say what was not checked.** When a changed file is one testmon does not track, such as a data file, print it instead of a plain "no tests ran". This is the smallest change and the most useful to an agent.
+2. **Optionally track data files.** Record the project files each test opens, and select those tests when the files change. Our recorder did this at 0% to 7% extra time in total.
+3. **Handle code that runs only once.** Imports on first use, cached results and shared fixtures are credited to the first test that triggers them. Later tests that depend on them are then skipped.
+4. **Make "selection switched off" visible.** With `-m` in a project's settings and `-q`, everything runs with no explanation.
+5. **Small test cases** for each point, rewritten from scratch, plus the three M0 cases: a data file, code run in a subprocess, and a new file that breaks a source-scanning test.
