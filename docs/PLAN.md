@@ -258,7 +258,7 @@ Written and committed before any speed or selection measurement for M0.5.
 
 1. **Pool:** the 12 projects from section 3, minus networkx, werkzeug and httpx.
 2. **Eligible:** the serial suite runs in our sandbox with no outside network, takes over 60 seconds on this machine, and is not dominated by local servers or network waits.
-3. **Tightly connected:** the static graph in section 3 selects a median of at least 90% of tests. At least 3 must qualify.
+3. **Tightly connected:** a median of at least 90% in the **"Names only"** column (the first) of the static graph table in section 3. At least 3 must qualify. The "+ parent `__init__`" column gives the same grouping. The last column would also call sqlfluff tight.
 4. No project is swapped because of its result. If one cannot run, we say why.
 
 | Project | Kind | Progress when stopped at about 60 s | Pinned commit |
@@ -276,15 +276,65 @@ We already knew each project's static-graph result from section 3. We had no rec
 
 ### Method
 
-- **Edits:** at least 50 recent real commits per project that change source files, applied to the pinned commit (by undoing them) so one recorded baseline serves all. Commits that no longer apply cleanly are skipped and counted.
-- **A** full suite, serial. **B** full suite with pytest-xdist, `-n 8` on 8 cores. **C** pytest-testmon. **D** the safe rules in section 4. **E** D's order, running everything.
-- **Simulated times** add measured per-test times to measured start-up, collection and recording costs. They are always labelled. At least 5 edits per project are also run for real with C and D.
-- **Bugs:** at least 10 per project, spread over function bodies, module level, data files, dynamic imports, cached values and import-time code where the project has them. The full suite is the reference. Tests that already fail are excluded and listed.
-- **Reported:** median, slowest tenth, first-run cost, time to first failure, missed failures, and how often exit code 4 would appear.
+**Variants**
+
+- **A** full suite, serial. **B** full suite with pytest-xdist, `-n 8` on 8 cores. **C** pytest-testmon. **D** the safe rules in section 4. **E** the full suite, most relevant tests first. **F** E's order with `-n 8`, for information only.
+
+**Edits**
+
+- The 60 most recent non-merge commits before the pinned commit that change package source (at least 50 needed).
+- Each edit is classified **forward**, from the commit's parent to the commit. Nothing is undone. The record comes from the pinned commit, which stands in for the record the parent would have had.
+- An edit is **not judgeable** if D would depend on a function or file that no longer exists at the pinned commit. These are counted. Results are given with them (as full-suite runs) and without them.
+- C cannot be judged forward without a new full baseline per edit. Its simulated selections undo the commit at the pinned commit, and are labelled backward. Its real sample is forward: undo, update testmon, reapply, measure.
+
+**How D reads the section 4 table**
+
+- The table is applied literally to whole commits, test files included. A new method in a test class or a new import in a test file therefore means the full suite.
+- Only this literal reading decides. Two looser readings are reported for information: **D-t**, where a test file that nothing imports only reruns its own tests, and **D-src**, which ignores changes to test files.
+- Tests that failed, were skipped or were expected to fail in the baseline always run.
+- Documentation means files under `doc/` or `docs/`, and `.md`, `.rst` and top-level text files outside test folders.
+
+**Exit code 4** is counted when a changed file that is not documentation was never executed, imported or opened by any test, or a new function is not executed by any test.
+
+**E's order**
+
+1. Edited tests.
+2. Tests that executed a changed function. For other changes: tests that executed anything in the changed file, or opened it.
+3. Tests that executed a possible caller.
+4. Tests whose file reaches the changed file in the static graph.
+5. Everything else, in the normal order.
+
+Within groups 1 to 4, the quickest tests go first.
+
+**Times**
+
+- Simulated times add recorded per-test times to measured start-up, collection, selection and recording costs. They are always labelled.
+- D's collection cost is the measured cost for one test file, plus the rest in proportion to the share of test files selected.
+- At least 5 edits per project are run for real with C and D, unless stage 2 skips D.
+- Timed runs run alone on the machine.
+
+**Seeded bugs**
+
+- At least 10 per project, made by a script with a fixed random seed: 4 in function bodies, 2 in module-level values, and 1 each in a data file, a dynamically imported module, a cached value and import-time code. If a project lacks a category, a function-body bug replaces it.
+- A bug counts only if the full suite fails with it and still collects. Others are replaced by the next one from the script, and counted.
+- The reference is the full suite with `-n 8`. Tests that fail without the bug are excluded and listed. Apparent misses are rerun alone to rule out flaky tests.
+- Time to first failure is **measured** for B, E and F, and simulated for A, C and D.
+
+### Stages
+
+Results are committed after each stage. No rule changes once stage 1 starts.
+
+1. Record each project once, and compute what D selects for every edit, with simulated times.
+2. If 4 or more projects clearly cannot reach 5x in simulation, GO is impossible: skip the remaining D timing runs and say so. "Clearly" means a simulated median under 4x, both with and without edits that are not judgeable.
+3. Always finish the seeded bugs and the time-to-first-failure comparison.
+
+If something breaks, it is recorded and the other projects continue.
 
 ### Decision rules, fixed
 
 - **GO** to M1: D is at least 5x faster than A at the median on 3 or more of the 6, clearly beats B on those, and has no unexplained misses. "Clearly beats" means at most half of B's median time.
-- **RETHINK:** D fails, but E shows the first failure in under 10% of full-suite time on 4 or more. Then propose a smaller tool.
+- **RETHINK:** D fails, but on 4 or more projects both hold at the median across seeded bugs: E shows the first failure in under 10% of full-suite time (A), and E takes at most half of B's time to first failure. Then propose a smaller tool.
 - **STOP** otherwise, and draft what could be contributed to pytest-testmon, without posting it.
+- F does not change the decision.
 - The safety rules are not weakened to reach a target.
+- Agent sessions wait for a new approval, and only after GO or RETHINK.
