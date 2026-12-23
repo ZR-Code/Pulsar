@@ -6,9 +6,11 @@ Status: proposed, waiting for approval. No product code exists.
 
 - **Goal:** `pulsar-check` tells a coding agent, within seconds, whether its change works, without false confidence.
 - **The original selection design does not work well enough.** A cautious, file-level `ast` import graph selects a median of 99% to 100% of tests in 8 of 12 real projects.
-- **Proposed change:** record what each test actually uses during a normal run, and select from that record. Use the import graph for what recording cannot see, and as a safety net.
+- **Proposed change:** record what each test actually uses during a normal run, and select from that record plus the graph.
+- **This only helps some projects.** Under rules safe enough for our main rule, the median edit selects about 2% of tests in networkx, but the full suite in werkzeug and httpx.
+- **5x on every ordinary project looks unlikely.** 5x on large projects made of loosely connected parts looks possible.
 - **Existing tools cover much of this.** The unfilled gap is honesty about what was not checked, not selection.
-- **The idea is unproven.** Section 7 has a cheap test that could end the project before M2.
+- **Recommendation:** build M1 only, as an experiment with a hard stop (section 7).
 
 ## 2. What exists today
 
@@ -75,10 +77,22 @@ We ran three suites with a throwaway plugin using `sys.monitoring` and an audit 
 | Edits touching module or class level | 35% | 85% | 81% |
 | Module-level edits run the full suite: median | 0.4% | 100% | 100% |
 
-- Recording cost was too small to measure on httpx and werkzeug (4.3 s against 4.8 s; 94.8 s against 94.6 s, dominated by timeouts). It was not measured on networkx.
-- **The 5x target is at risk on small, tightly connected packages.** 21% to 25% of tests is only about 4x to 5x, before start-up time.
+Recording cost was too small to measure on httpx and werkzeug (4.3 s against 4.8 s; 94.8 s against 94.6 s, dominated by timeouts). It was not measured on networkx.
 
-Limits: selection only, with no bugs seeded. Shares count tests, not time. The record comes from today's code, replayed against older commits. A few sandbox-related failures occurred, and werkzeug's live-server tests were left out.
+### Recorded use, with safe rules
+
+The review (section 11) showed that "tests that executed the function" is not enough. We measured again, adding shared import-time work and functions that can call the changed one, and running everything for module-level edits.
+
+| Median share of tests selected | networkx | werkzeug | httpx |
+|---|---|---|---|
+| Tests that executed the function; full suite for module-level edits | 0.4% | 100% | 100% |
+| + shared work + possible callers (**the proposed rules**) | 2.1% | 100% | 100% |
+| + narrowing simple module-level edits (not proven safe) | 1.0% | 100% | 100% |
+| Edits selecting at most 20% of tests, proposed rules | 59% | 7% | 2% |
+
+The cause is the edits: 85% of werkzeug's and 81% of httpx's touch module or class level (signatures, decorators, constants, new methods). Both suites also finish in about 5 seconds here, so they gain little from selection anyway. We have not yet measured a slow, tightly connected project.
+
+Limits: edits to existing source files only, so new files and data files are not counted. No bugs were seeded. Shares count tests, not time. The record comes from today's code, replayed against older commits. An agent's small edits may differ from whole commits. A few sandbox-related failures occurred, and werkzeug's live-server tests were left out.
 
 ## 4. Proposed design
 
@@ -94,51 +108,61 @@ pytest-specific code stays behind one `Runner` interface.
 
 ### The recorded map
 
-- For each test: functions executed, project files opened, folders listed, and whether it started a subprocess.
-- Fixture activity is credited to every test that uses the fixture, not only the first.
+- For each test: functions executed, project files opened, and whether it started a subprocess.
+- A **shared bucket** holds everything that ran during import, collection, wide fixtures or between tests. A change to anything in it runs the full suite.
 - It stores dependencies, never results, so no pass is ever reused. It lives under the git directory, outside the working tree.
-- Each check refreshes the tests it ran. Entries carry the content hash they were recorded against.
+- An entry is valid only if every file it depends on has the recorded hash. This also catches branch switches and edited gitignored files that a test used.
+- Only a test that ran to completion and passed replaces its entry. Skipped, failed or interrupted tests keep the old entry and always run next time. No pass is reused.
+- The map is saved as tests finish, so an interrupted first run resumes.
 - **No map yet:** the first run is the full suite, and says so. This breaks "within seconds" once per checkout.
-- Python 3.12+ uses `sys.monitoring`. For projects on 3.11, we measure `sys.setprofile`; if it is too slow, 3.11 uses the static graph only.
+- **Recording needs Python 3.12+ in the project** (`sys.monitoring`). On 3.11 v0.1 runs the full suite with short output and says why. Older versions exit 2.
 
 ### Selection rules
 
+Start strict. Each later narrowing needs seeded bugs showing it is safe.
+
 | Change | Tests run |
 |---|---|
-| Function body | Tests that executed it |
-| Module or class level (constants, decorators, signatures, new methods) | Tests that executed anything in the file, plus tests that can reach it in the import graph |
-| New top-level function or class, no name collision | Tests of whatever now calls it; none on its own account |
-| Data file or template | Tests that opened it. If none did: full suite |
-| New, deleted or renamed file | Tests that listed that folder, tests that used the old path, and tests that reach either name in the graph |
-| `conftest.py` | Every test below it |
-| pytest or packaging config, lockfile, plugin, compiled extension, `.pth` | Full suite |
-| File that does not parse | Reported as a failure with file and line, plus the tests that used it |
-| New or edited test | Always |
-| Test that starts a subprocess | Always, on any Python or data change |
-| Test with no valid map entry | Always |
+| Function body | Tests that executed it, or any function that mentions it by name, directly or through others. Full suite if one is in the shared bucket |
+| Module or class level, decorators, signatures, docstrings | Full suite |
+| New undecorated top-level function, no name collision, module not star-imported | Nothing on its own account, but it counts as uncovered unless a selected test executes it |
+| Any other new function, method or class | Full suite |
+| Comments and formatting only | Tests that opened the file as text |
+| Any changed Python file | Also every test that opened it as text |
+| New, deleted or renamed file; any data file or template | Full suite |
+| Documentation no test opened | Nothing; listed in the report |
+| `conftest.py`, pytest or packaging config, lockfile, plugin, compiled extension, `.pth` | Full suite |
+| File that does not parse | Reported as a failure with file and line |
+| New or edited test, last-failed test, test with no valid entry | Always |
+| Test that starts a subprocess | Always, on any Python change |
 | Interpreter or installed packages changed since recording | Full suite |
 
-The module-level row is cautious and, for facade packages, often means the full suite. Narrowing it is the main performance work, and each narrowing needs a mutation test showing it is safe.
+Selected tests run most-relevant first, so a failure shows early even when everything must run.
 
 ### Known holes
 
-- Code run once and cached for later tests (`lru_cache`, lazy globals): only the first test is seen executing it. Plan: treat functions with standard cache decorators as module level. Hand-written lazy globals remain a documented hole.
-- Threads or processes that outlive a test, and work done at import time.
+- Calls that are neither recorded for that test nor visible by name, combined with a hand-written cache.
+- Threads or processes that outlive a test.
 - Behaviour that depends on environment, time, network, random values or test order.
-- Files read by C extensions, which do not trigger Python's audit hook.
+- Files that are only checked for existence, or read by C extensions: Python's audit hook does not see these. Creating or deleting a file that git sees still runs the full suite.
+- Gitignored files that no test was seen opening.
 
 ### Result meanings
 
 | Exit | Meaning |
 |---|---|
-| 0 | At least one related test ran, and all passed |
+| 0 | Every selected test finished, at least one ran and passed, and every changed file was covered |
 | 1 | A test failed, or a changed file does not parse |
-| 2 | Tool, git, environment or pytest collection error |
+| 2 | Tool, git, environment or pytest collection error, or a selected test has no outcome |
 | 3 | Nothing verified: no changes, no related tests, or all related tests skipped |
+| 4 (**new, needs approval**) | Partly verified: what ran passed, but a changed file had no related test that ran, or the run was cut short |
 
-- If some changed files had related tests and others had none, exit is 0 but the report names each uncovered file. This is open question 3.
+- A failure always wins over codes 2, 3 and 4.
+- The headline counts skipped and expected-failure tests, and names removed or newly skipped ones.
 - Every partial run ends with what was not run.
-- Files are hashed before and after. If they change during the run, the result is exit 3.
+- Failures are described as possibly older than the change, because Pulsar has no baseline.
+- Files are hashed before and after. If they change during the run, a pass becomes exit 3.
+- Project pytest options need explicit handling: coverage thresholds on a subset, `-m`, `--maxfail` and pytest-xdist.
 
 ## 5. Stack
 
@@ -146,8 +170,8 @@ Python 3.11+, uv, pytest, ruff, mypy, MIT. **No runtime dependencies**: the stan
 
 ## 6. Milestones
 
-- **M1. Thin version:** changes, map, function-body and file-level selection, full-suite fallback, text report, exit codes, one fixture project. Ends with the early test in section 7.
-- **M2. Trustworthy selection:** all fixtures in the brief, plus those in section 2, the cache hole, fixture credit and stale maps. Adversarial review, plus Luna's list.
+- **M1. Thin version:** changes, map, the strict rules in section 4, text report, exit codes, one fixture project. Includes every case the review reproduced. Ends with the early test in section 7.
+- **M2. Trustworthy selection:** all fixtures in the brief, safe narrowing of the strict rules, pytest-xdist and project options. Adversarial review, plus Luna's list.
 - **M3. Prove it or drop it:** as in the brief. Needs Docker or another container tool.
 - **M4. Ready to share:** only if M3 passes.
 
@@ -155,13 +179,19 @@ Python 3.11+, uv, pytest, ruff, mypy, MIT. **No runtime dependencies**: the stan
 
 ## 7. Biggest risk, tested early
 
-**Risk:** rules cautious enough to miss nothing select too much to be fast.
+**Risk:** rules cautious enough to miss nothing select too much to be fast. Section 3 shows this already happens on two of three projects.
 
-**Test, at the end of M1:** on networkx and werkzeug at pinned commits, seed 30 small bugs each (half in function bodies, half at module or class level). Compare the full suite with `pulsar-check`.
+**Test, at the end of M1:** three projects at pinned commits: networkx, one slow and tightly connected project, and one more with a suite over a minute.
 
-- Any unexplained missed failure: stop and fix before M2.
-- Median time under 3x faster on both projects: recommend stopping, or contributing to testmon.
-- Between 3x and 5x: show you the numbers and decide together.
+- Seed 30 bugs in each: function bodies, module level, data files, dynamic imports, cached values and import-time code. Compare with the full suite.
+- Replay at least 50 real commits in each for time, including the slowest tenth and the first-run cost.
+
+**Decision:**
+
+- Any missed failure counts, explained or not. Fix it before going on. Zero misses in 90 bugs still allows a true miss rate of about 3%.
+- Under 3x median on two or more projects: stop, and offer our test cases to testmon.
+- 5x on only one: continue only if you accept a tool for that kind of project.
+- 5x on two or more: continue to M2.
 
 ## 8. What would prove the idea wrong
 
@@ -172,9 +202,9 @@ Python 3.11+, uv, pytest, ruff, mypy, MIT. **No runtime dependencies**: the stan
 
 ## 9. Open questions
 
-1. Build this, or contribute the missing cases to testmon? **Recommendation:** build through M1, then decide on the section 7 numbers.
-2. Is a stored dependency map acceptable? "Result caching" is out of scope; this stores no results, but it is state. Without it, the 5x target looks out of reach.
-3. When some changed files have no related tests but others passed, should the exit code be 0 with a warning, or 3? **Recommendation:** 0 with a warning, because 3 would fire on many ordinary edits.
+1. **Go on with M1 as an experiment, or stop now?** Recommendation: M1 only.
+2. **Is a stored dependency map acceptable?** "Result caching" is out of scope. This stores no results, but it is state. Without it, we would not continue.
+3. **Add exit code 4, "partly verified"?** Recommendation: yes. Exit 0 with a warning is what we criticise in other tools.
 
 ## 10. M1 work breakdown
 
@@ -189,3 +219,27 @@ Python 3.11+, uv, pytest, ruff, mypy, MIT. **No runtime dependencies**: the stan
 | Integration, early test, pull request | Opus 5.6 | all |
 
 Sonnet and Luna tasks run in separate worktrees with no shared files. Haiku is not needed.
+
+## 11. Independent review
+
+A separate Claude Opus 5.6 reviewer raised 15 findings and advised revising the plan before M1. We reproduced those marked "yes" ourselves; the others we accepted by reasoning.
+
+| # | Finding | Reproduced | Change |
+|---|---|---|---|
+| 1 | Work that runs once is credited to one test or none | yes | Shared bucket, possible callers, full suite for data files |
+| 2 | Exit 0 with uncovered changed files | no | Exit code 4 proposed |
+| 3 | A new decorated function or subclass can break tests | yes | Full suite |
+| 4 | Docstring and comment edits can break tests | yes | New rules for both |
+| 5 | Existence checks are not recorded | yes | Full suite for new or deleted files |
+| 6 | Skipped or failed tests leave incomplete records | no | Only complete passes replace an entry |
+| 7 | Git misses ignored files and branch switches | no | Hash every recorded dependency |
+| 8 | The go/no-go test could hardly fail | no | New criteria in section 7 |
+| 9 | The first run may be cut off by an agent's time limit | no | Save as tests finish, and resume |
+| 10 | pytest can exit 0 before all tests ran | yes | Every selected test needs an outcome |
+| 11 | Old failures are confused with new ones | no | Rerun last failures, and say so in the report |
+| 12 | The 3.11 fallback lost the protections | no | Full suite on 3.11 |
+| 13 | Project pytest options distort partial runs | coverage case only | Explicit handling |
+| 14 | "Files changed" could hide a failure | no | Failure always wins |
+| 15 | Deleting a test can produce a pass | no | Headline names removed tests |
+
+The safer rules removed most of the speed gain on werkzeug and httpx. That result is in section 3.
