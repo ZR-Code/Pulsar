@@ -338,3 +338,38 @@ If something breaks, it is recorded and the other projects continue.
 - F does not change the decision.
 - The safety rules are not weakened to reach a target.
 - Agent sessions wait for a new approval, and only after GO or RETHINK.
+
+## 13. M0.5 results
+
+### Stage 1: what D would select
+
+60 recent real commits per project, judged forward. Python 3.14, Apple M1 Pro (6 fast and 2 slow cores), on mains power, one run at a time.
+
+| Project | Tests | A, full suite (measured) | First run with recording (measured) | D median (simulated) | D slowest tenth (simulated) | Speed against A | Edits needing the full suite |
+|---|---|---|---|---|---|---|---|
+| celery | 5,951 | 232 s | 230 s | 233 s | 233 s | 1.0x | 100% |
+| dask | 18,270 | 838 s | 861 s | 865 s | 865 s | 1.0x | 100% |
+| sphinx | 2,430 | 92 s | 93 s | 96 s | 96 s | 1.0x | 97% |
+| xarray | 23,035 | 255 s | 272 s | 277 s | 277 s | 0.9x | 100% |
+| poetry | 3,413 | 90 s | 91 s | 92 s | 92 s | 1.0x | 95% |
+| sqlfluff | 25,423 | 557 s | 585 s | 588 s | 588 s | 0.9x | 100% |
+
+- No edit had to be marked "not judgeable": every edit with a missing function already needed the full suite for another reason. Results with and without such edits are therefore the same.
+- Recording cost 0% to 7% of the full run.
+
+**Does this depend on how strictly the table is read?** No.
+
+| Share of edits needing the full suite | celery | dask | sphinx | xarray | poetry | sqlfluff |
+|---|---|---|---|---|---|---|
+| D, literal rules | 100% | 100% | 97% | 100% | 95% | 100% |
+| D-t, looser rule for test files | 97% | 98% | 97% | 98% | 85% | 100% |
+| D-src, test files ignored | 97% | 98% | 97% | 98% | 85% | 100% |
+| D-src, also ignoring shared code and text reads (not safe) | 53% | 85% | 87% | 68% | 62% | 88% |
+
+Even the last, unsafe reading leaves the median edit at a full run on every project. The main cause is ordinary: most real commits touch an import, a decorator, a signature or a constant somewhere.
+
+**Exit code 4** would appear on this share of edits: celery 43%, dask 40%, sphinx 28%, xarray 10%, poetry 13%, sqlfluff 8%. Many cases are configuration, lock files or separate integration tests that the unit tests never read. At the higher rates, agents would learn to ignore it.
+
+### Stage 2: is GO still possible?
+
+**No.** All 6 projects have a simulated median of about 1x, far under the 4x line. GO needs 3 projects at 5x. The remaining D timing runs are skipped.
