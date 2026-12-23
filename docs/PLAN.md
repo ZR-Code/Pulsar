@@ -1,6 +1,6 @@
 # Pulsar plan (M0)
 
-Status: proposed, waiting for approval. No product code exists.
+Status: M1 not approved. M0.5 (section 12) comes first. No product code exists.
 
 ## 1. Summary
 
@@ -243,3 +243,48 @@ A separate Claude Opus 5.6 reviewer raised 15 findings and advised revising the 
 | 15 | Deleting a test can produce a pass | no | Headline names removed tests |
 
 The safer rules removed most of the speed gain on werkzeug and httpx. That result is in section 3.
+
+## 12. M0.5: settle the speed question
+
+Written and committed before any speed or selection measurement for M0.5.
+
+### Owner decisions
+
+- A stored dependency map is allowed. It stays local, is never committed, and holds no results and no source code.
+- Exit code 4 is approved. Documentation-only changes must not trigger it. We report how often real edits would.
+- M1 waits for the result of this section.
+
+### Project selection rule
+
+1. **Pool:** the 12 projects from section 3, minus networkx, werkzeug and httpx.
+2. **Eligible:** the serial suite runs in our sandbox with no outside network, takes over 60 seconds on this machine, and is not dominated by local servers or network waits.
+3. **Tightly connected:** the static graph in section 3 selects a median of at least 90% of tests. At least 3 must qualify.
+4. No project is swapped because of its result. If one cannot run, we say why.
+
+| Project | Kind | Progress when stopped at about 60 s | Pinned commit |
+|---|---|---|---|
+| celery | tight | 28% done | `e24fb61da5c4` |
+| dask | tight | 18% done | `b1e40047e49b` |
+| sphinx | tight | 28% done | `456bf308c6fd` |
+| xarray | tight | 10% done | `9e82a1087dd7` |
+| poetry | loose | 54% done | `2ff8206a5117` |
+| sqlfluff | loose | 20% done | `d3fcf2656efa` |
+
+Not eligible: black (46 s) and beets (38 s) are too short. scrapy spends its time starting processes and local servers.
+
+We already knew each project's static-graph result from section 3. We had no recorded, testmon or timing comparison for any of them.
+
+### Method
+
+- **Edits:** at least 50 recent real commits per project that change source files, applied to the pinned commit (by undoing them) so one recorded baseline serves all. Commits that no longer apply cleanly are skipped and counted.
+- **A** full suite, serial. **B** full suite with pytest-xdist, `-n 8` on 8 cores. **C** pytest-testmon. **D** the safe rules in section 4. **E** D's order, running everything.
+- **Simulated times** add measured per-test times to measured start-up, collection and recording costs. They are always labelled. At least 5 edits per project are also run for real with C and D.
+- **Bugs:** at least 10 per project, spread over function bodies, module level, data files, dynamic imports, cached values and import-time code where the project has them. The full suite is the reference. Tests that already fail are excluded and listed.
+- **Reported:** median, slowest tenth, first-run cost, time to first failure, missed failures, and how often exit code 4 would appear.
+
+### Decision rules, fixed
+
+- **GO** to M1: D is at least 5x faster than A at the median on 3 or more of the 6, clearly beats B on those, and has no unexplained misses. "Clearly beats" means at most half of B's median time.
+- **RETHINK:** D fails, but E shows the first failure in under 10% of full-suite time on 4 or more. Then propose a smaller tool.
+- **STOP** otherwise, and draft what could be contributed to pytest-testmon, without posting it.
+- The safety rules are not weakened to reach a target.
